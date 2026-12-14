@@ -1,0 +1,45 @@
+name: Build HDMI codec
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential wget zstd file gawk python3 libncurses-dev
+
+      - name: Build module
+        run: |
+          set -euo pipefail
+          VER=24.10.5
+          KVER=6.6.119
+          BASE=https://downloads.openwrt.org/releases/$VER/targets/bcm27xx/bcm2712
+          SRC=https://raw.githubusercontent.com/gregkh/linux/v$KVER/sound/soc/codecs/hdmi-codec.c
+
+          SDK=$(wget -qO- "$BASE/" | grep -o 'openwrt-sdk-[^"<>]*\.tar\.zst' | head -n 1)
+          wget -q "$BASE/$SDK"
+          tar --zstd -xf "$SDK"
+
+          TOP=$PWD/${SDK%.tar.zst}
+          KDIR=$(echo "$TOP"/build_dir/target-*/linux-bcm27xx_bcm2712/linux-$KVER)
+          TC=$(echo "$TOP"/staging_dir/toolchain-*/bin)
+          export STAGING_DIR=$TOP/staging_dir
+
+          mkdir hdmi
+          cd hdmi
+          wget -q -O hdmi-codec.c "$SRC"
+          printf 'obj-m := snd-soc-hdmi-codec.o\nsnd-soc-hdmi-codec-y := hdmi-codec.o\n' > Makefile
+
+          make -C "$KDIR" M="$PWD" ARCH=arm64 \
+            CROSS_COMPILE="$TC/aarch64-openwrt-linux-musl-" \
+            KBUILD_MODPOST_WARN=1 modules
+
+      - name: Save module
+        uses: actions/upload-artifact@v4
+        with:
+          name: hdmi-codec
+          path: hdmi/snd-soc-hdmi-codec.ko
