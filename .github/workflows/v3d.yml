@@ -18,7 +18,7 @@ jobs:
           VER=24.10.5
           KVER=6.6.119
           BASE=https://downloads.openwrt.org/releases/$VER/targets/bcm27xx/bcm2712
-          SRC=https://raw.githubusercontent.com/raspberrypi/linux/rpi-6.6.y/drivers/gpu/drm/v3d
+          SRC=https://raw.githubusercontent.com/raspberrypi/linux/rpi-6.6.y/drivers/gpu/drm
 
           SDK=$(wget -qO- "$BASE/" | grep -o 'openwrt-sdk-[^"<>]*\.tar\.zst' | head -n 1)
           wget -q "$BASE/$SDK"
@@ -31,18 +31,33 @@ jobs:
 
           mkdir v3d
           cd v3d
-          for f in Makefile v3d_bo.c v3d_debugfs.c v3d_drv.c v3d_drv.h v3d_fence.c \
+          for f in v3d_bo.c v3d_debugfs.c v3d_drv.c v3d_drv.h v3d_fence.c \
                    v3d_gem.c v3d_irq.c v3d_mmu.c v3d_perfmon.c v3d_regs.h \
                    v3d_sched.c v3d_trace.h v3d_trace_points.c; do
-            wget -q -O "$f" "$SRC/$f"
+            wget -q -O "$f" "$SRC/v3d/$f"
           done
+          for f in sched_main.c sched_fence.c sched_entity.c gpu_scheduler_trace.h; do
+            wget -q -O "$f" "$SRC/scheduler/$f"
+          done
+          wget -q "$SRC/drm_gem_shmem_helper.c"
+          sed -i 's|^#define TRACE_INCLUDE_PATH .*|#define TRACE_INCLUDE_PATH .|' gpu_scheduler_trace.h
+
+          cat > Makefile <<'EOF'
+          obj-m := gpu-sched.o drm_shmem_helper.o v3d.o
+          gpu-sched-y := sched_main.o sched_fence.o sched_entity.o
+          drm_shmem_helper-y := drm_gem_shmem_helper.o
+          v3d-y := v3d_bo.o v3d_drv.o v3d_fence.o v3d_gem.o v3d_irq.o \
+                   v3d_mmu.o v3d_perfmon.o v3d_trace_points.o v3d_sched.o
+          v3d-$(CONFIG_DEBUG_FS) += v3d_debugfs.o
+          ccflags-y := -I$(src)
+          EOF
 
           make -C "$KDIR" M="$PWD" ARCH=arm64 \
             CROSS_COMPILE="$TC/aarch64-openwrt-linux-musl-" \
-            CONFIG_DRM_V3D=m KBUILD_MODPOST_WARN=1 modules
+            KBUILD_MODPOST_WARN=1 modules
 
       - name: Save module
         uses: actions/upload-artifact@v4
         with:
           name: v3d
-          path: v3d/v3d.ko
+          path: v3d/*.ko
